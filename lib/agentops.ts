@@ -85,6 +85,46 @@ function config() {
     return;
   }
 }
+/** Reduce an error to one label. Its text is inspected here and never exported. */
+export function opsCause(error: unknown): string {
+  let e = error as Record<string, unknown> | undefined;
+  for (let depth = 0; e && typeof e === 'object' && depth < 5; depth++) {
+    const found = causeOf(e);
+    if (found !== 'unknown') return found;
+    e = e.cause as Record<string, unknown> | undefined;
+  }
+  return 'unknown';
+}
+function causeOf(e: Record<string, unknown>): string {
+  const name = String(e.name || '');
+  const code = String(e.code || '');
+  const text = String(e.message || '').slice(0, 2000);
+  // Applications often keep only the status, as in "request failed (429)".
+  const status =
+    Number(e.status) || Number(/\((\d{3})\)/.exec(text)?.[1]) || 0;
+  if (/insufficient_quota/.test(code + text)) return 'credit_exhausted';
+  if (/spend cap|daily budget/i.test(text)) return 'spend_cap';
+  if (status === 401 || status === 403 || /Missing \w*API_KEY/.test(text))
+    return 'auth_failed';
+  if (status === 429) return 'rate_limited';
+  if (status >= 500) return 'provider_error';
+  if (status >= 400) return 'bad_request';
+  if (/Timeout/.test(name) || code === 'ETIMEDOUT') return 'provider_timeout';
+  // Postgres: connection, resource and shutdown classes.
+  if (/^(08|53|57P)\w+$/.test(code) || /database connection/i.test(text))
+    return 'database_unavailable';
+  if (/^(ECONNREFUSED|ECONNRESET|ENOTFOUND|UND_ERR_\w+)$/.test(code))
+    return 'provider_error';
+  if (/provider unavailable/i.test(text)) return 'provider_error';
+  if (
+    ['ZodError', 'SyntaxError'].includes(name) ||
+    /invalid structured response|did not complete/i.test(text)
+  )
+    return 'bad_output';
+  if (['TypeError', 'ReferenceError', 'RangeError'].includes(name))
+    return 'code_error';
+  return 'unknown';
+}
 const flights = new Set<Promise<void>>();
 export async function flushOps() {
   await Promise.allSettled([...flights]);
@@ -326,7 +366,7 @@ export async function opsTrace<T>(
   let result: Result = {
     decision: 'unresolved',
     failed: true,
-    reason: 'exception',
+    reason: 'unknown',
   };
   try {
     const value = await storage.run(c, fn);
@@ -336,6 +376,11 @@ export async function opsTrace<T>(
       result = { decision: 'unknown' };
     }
     return value;
+  } catch (e) {
+    try {
+      result.reason = opsCause(e);
+    } catch {}
+    throw e;
   } finally {
     exportTask(
       project,
