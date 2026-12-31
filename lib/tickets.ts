@@ -3,7 +3,7 @@
 // persisted audit trail. See docs/PRODUCT-PLAN.md §11: this is presentation and
 // persistence on top of the verified pipeline, not a new decision core.
 import { randomUUID } from "node:crypto";
-import { getSupabaseAdmin } from "./supabaseAdmin";
+import { database } from "./database";
 import { runAskPipeline } from "./pipeline";
 import { postTicketNotification } from "./slack";
 import type { WorkspaceScope } from "./retrieve";
@@ -154,7 +154,7 @@ async function persistAuditEvents(events: AuditEvent[]): Promise<void> {
     detail: e.detail,
     created_at: e.timestamp,
   }));
-  const { error } = await getSupabaseAdmin().from("audit_events").insert(rows);
+  const { error } = await database().from("audit_events").insert(rows);
   if (error) throw new Error(`persistAuditEvents failed: ${error.message}`);
 }
 
@@ -165,7 +165,7 @@ export type TicketInput = Omit<SupportTicket, "id" | "receivedAt">;
  *  way it scopes passages; null means a shared-demo ticket (guided scenarios,
  *  anonymous free-text with no workspace yet). */
 async function persistTicket(fullTicket: SupportTicket, workspaceId: string | null, decision: AutomationDecision): Promise<void> {
-  const { error } = await getSupabaseAdmin().from("tickets").insert({
+  const { error } = await database().from("tickets").insert({
     id: fullTicket.id,
     workspace_id: workspaceId,
     channel: fullTicket.channel,
@@ -199,7 +199,7 @@ async function notifySlack(decision: AutomationDecision): Promise<void> {
     const posted = await postTicketNotification(decision);
     if (!posted) return;
 
-    const { error } = await getSupabaseAdmin()
+    const { error } = await database()
       .from("tickets")
       .update({ slack_channel: posted.channel, slack_ts: posted.ts })
       .eq("id", decision.ticketId);

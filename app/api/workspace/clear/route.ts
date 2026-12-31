@@ -2,7 +2,7 @@
 // cached responses that might cite them, rather than waiting out the
 // WORKSPACE_TTL_MINUTES expiry.
 import { NextResponse } from "next/server";
-import { getSupabaseAdmin } from "@/lib/supabaseAdmin";
+import { database } from "@/lib/database";
 import { getWorkspaceId } from "@/lib/workspace";
 
 export async function POST(req: Request) {
@@ -10,7 +10,7 @@ export async function POST(req: Request) {
   if (!workspaceId) return NextResponse.json({ cleared: 0 });
 
   try {
-    const { error, count } = await getSupabaseAdmin()
+    const { error, count } = await database()
       .from("passages")
       .delete({ count: "exact" })
       .eq("workspace_id", workspaceId);

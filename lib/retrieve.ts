@@ -1,6 +1,6 @@
 // Cosine similarity top-k retrieval against the passages table via the match_passages
 // Postgres function (exact scan — see the "no ivfflat" note in supabase/migrations).
-import { getSupabaseAdmin } from "./supabaseAdmin";
+import { database } from "./database";
 import { embedQuery } from "./embed";
 import { WORKSPACE_TTL_MINUTES } from "./workspace";
 import type { PassageOrigin, RetrievedPassage } from "./types";
@@ -30,7 +30,7 @@ export async function retrieve(
 
   const queryEmbedding = await embedQuery(question);
 
-  const { data, error } = await getSupabaseAdmin().rpc("match_passages", {
+  const { data, error } = await database().rpc("match_passages", {
     query_embedding: queryEmbedding,
     match_count: k,
     p_workspace: workspace?.id ?? null,

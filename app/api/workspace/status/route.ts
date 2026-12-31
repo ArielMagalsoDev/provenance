@@ -3,7 +3,7 @@
 // upload card learns whether a workspace already has content after a page
 // reload, and what to show in the countdown/summary chip.
 import { NextResponse } from "next/server";
-import { getSupabaseAdmin } from "@/lib/supabaseAdmin";
+import { database } from "@/lib/database";
 import { getWorkspaceId, WORKSPACE_TTL_MINUTES } from "@/lib/workspace";
 import type { WorkspaceStatus } from "@/lib/types";
 
@@ -14,7 +14,7 @@ export async function GET(req: Request) {
   if (!workspaceId) return NextResponse.json(EMPTY);
 
   const cutoff = new Date(Date.now() - WORKSPACE_TTL_MINUTES * 60_000).toISOString();
-  const { data, error } = await getSupabaseAdmin()
+  const { data, error } = await database()
     .from("passages")
     .select("source_file, origin, created_at")
     .eq("workspace_id", workspaceId)

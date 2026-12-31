@@ -4,7 +4,7 @@
 // refusal for that exact question — see docs/PLAN-hitl-and-workspaces.md and
 // the response-cache-never-auto-invalidates gotcha (HANDOFF.md #8).
 import { randomUUID } from "node:crypto";
-import { getSupabaseAdmin } from "./supabaseAdmin";
+import { database } from "./database";
 import { embedTexts } from "./embed";
 import { hashQuestion, deleteCachedResponse } from "./limit";
 import { matchesDenyList } from "./screen";
@@ -86,30 +86,23 @@ function rowToTicket(row: TicketDbRow): InboxTicketRow {
  *  is "thenable" so it must stay un-awaited until the final chain link, or
  *  awaiting it early resolves it into a plain response with no more query
  *  methods on it. */
-function scopeToWorkspace<T extends { or: (s: string) => T; is: (c: string, v: null) => T }>(query: T, workspaceId: string | null): T {
-  // workspaceId is only ever a value that already passed lib/workspace.ts's
-  // strict UUID regex, so interpolating it into the PostgREST filter string
-  // below carries no injection surface.
-  return workspaceId ? query.or(`workspace_id.is.null,workspace_id.eq.${workspaceId}`) : query.is("workspace_id", null);
-}
-
 export async function listOpenTickets(workspaceId: string | null): Promise<InboxTicketRow[]> {
-  const base = getSupabaseAdmin().from("tickets").select("*").eq("status", "open").order("created_at", { ascending: false });
-  const { data, error } = await scopeToWorkspace(base, workspaceId).limit(INBOX_LIMIT);
+  const base = database().from("tickets").select("*").eq("status", "open").order("created_at", { ascending: false });
+  const { data, error } = await base.workspace(workspaceId).limit(INBOX_LIMIT);
   if (error) throw new Error(`listOpenTickets failed: ${error.message}`);
   return ((data as TicketDbRow[]) ?? []).map(rowToTicket);
 }
 
 export async function countOpenTickets(workspaceId: string | null): Promise<number> {
-  const base = getSupabaseAdmin().from("tickets").select("id", { count: "exact", head: true }).eq("status", "open");
-  const { count, error } = await scopeToWorkspace(base, workspaceId);
+  const base = database().from("tickets").select("id", { count: "exact", head: true }).eq("status", "open");
+  const { count, error } = await base.workspace(workspaceId);
   if (error) throw new Error(`countOpenTickets failed: ${error.message}`);
   return count ?? 0;
 }
 
 async function persistActionEvent(ticketId: string, outcome: string, detail: string): Promise<void> {
   const event: AuditEvent = { ticketId, stage: "action", outcome, detail, timestamp: new Date().toISOString() };
-  const { error } = await getSupabaseAdmin()
+  const { error } = await database()
     .from("audit_events")
     .insert({ ticket_id: event.ticketId, stage: event.stage, outcome: event.outcome, detail: event.detail, created_at: event.timestamp });
   if (error) throw new Error(`persistActionEvent failed: ${error.message}`);
@@ -158,8 +151,8 @@ export async function resolveTicket(
   source: "inbox" | "slack" = "inbox",
   slackUser?: string
 ): Promise<ResolveResult> {
-  const supabase = getSupabaseAdmin();
-  const { data, error: fetchErr } = await supabase.from("tickets").select("*").eq("id", ticketId).maybeSingle();
+  const db = database();
+  const { data, error: fetchErr } = await db.from("tickets").select("*").eq("id", ticketId).maybeSingle();
   if (fetchErr) throw new Error(`resolveTicket fetch failed: ${fetchErr.message}`);
   const row = data as TicketDbRow | null;
   if (!row) return { ok: false, error: "not_found" };
@@ -169,7 +162,7 @@ export async function resolveTicket(
 
   if (action === "dismiss") {
     const resolution = { action: "dismissed" as const, resolvedAt: now, source };
-    const { error } = await supabase.from("tickets").update({ status: "resolved", resolution }).eq("id", ticketId);
+    const { error } = await db.from("tickets").update({ status: "resolved", resolution }).eq("id", ticketId);
     if (error) throw new Error(`resolveTicket dismiss failed: ${error.message}`);
     await persistActionEvent(ticketId, "dismissed", `Operator dismissed without teaching a correction (via ${source}).`);
     await updateSlackIfPosted(row, "dismissed", source, slackUser);
@@ -193,7 +186,7 @@ export async function resolveTicket(
   // just server-side instead of via a Set-Cookie response.
   const targetWorkspaceId = workspaceId ?? row.workspace_id ?? randomUUID();
 
-  const { count, error: countErr } = await supabase
+  const { count, error: countErr } = await db
     .from("passages")
     .select("id", { count: "exact", head: true })
     .eq("workspace_id", targetWorkspaceId);
@@ -204,7 +197,7 @@ export async function resolveTicket(
   const passageId = `learned-${ticketId.slice(0, 8)}`;
   const content = `Q: ${row.message}\nA (operator-approved): ${answer}`;
 
-  const { error: upsertErr } = await supabase.from("passages").upsert(
+  const { error: upsertErr } = await db.from("passages").upsert(
     {
       id: passageId,
       source_file: "Operator approved",
@@ -228,7 +221,7 @@ export async function resolveTicket(
   ]);
 
   const resolution = { action: "approved" as const, editedResponse: answer, resolvedAt: now, source };
-  const { error: updateErr } = await supabase.from("tickets").update({ status: "resolved", resolution }).eq("id", ticketId);
+  const { error: updateErr } = await db.from("tickets").update({ status: "resolved", resolution }).eq("id", ticketId);
   if (updateErr) throw new Error(`resolveTicket update failed: ${updateErr.message}`);
 
   await persistActionEvent(

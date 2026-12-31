@@ -5,7 +5,7 @@
 // /api/slack/interact — the same effect as an operator acting in /inbox.
 // See docs/PLAN-slack-integration.md for the full design.
 //
-// No `import "server-only"` guard — see the note in lib/supabaseAdmin.ts.
+// No `import "server-only"` guard — see the note in lib/database.ts.
 //
 // Fire-and-forget by design: Slack is a notification, not a gate. A missing
 // env var, an outage, or a malformed response must never affect the pipeline
