@@ -96,6 +96,7 @@ export function opsCause(error: unknown): string {
   return 'unknown';
 }
 function causeOf(e: Record<string, unknown>): string {
+  if (e.name === 'DatabaseFailure') return e.unavailable ? 'database_unavailable' : 'database_error';
   const name = String(e.name || '');
   const code = String(e.code || '');
   const text = String(e.message || '').slice(0, 2000);

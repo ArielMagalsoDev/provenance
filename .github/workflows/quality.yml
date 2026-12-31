@@ -14,6 +14,7 @@ jobs:
       - run: npm ci --ignore-scripts
       - run: npm run typecheck
       - run: npm run test:gate
+      - run: node --import tsx --test evals/database-availability.test.mjs
       # Checks the experiment end to end with canned replies. No key and no network.
       - run: npm run experiment -- --stub
       - run: npm run build

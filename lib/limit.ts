@@ -54,7 +54,7 @@ export async function checkRateLimit(ipHash: string): Promise<boolean> {
     p_limit: RATE_LIMIT_PER_HOUR,
     p_window_minutes: 60,
   });
-  if (error) throw new Error(`checkRateLimit failed: ${error.message}`);
+  if (error) throw error;
   return Boolean(data);
 }
 
@@ -68,7 +68,7 @@ export async function getCachedResponse(questionHash: string, ttlMinutes: number
     p_hash: questionHash,
     p_ttl_minutes: Math.round(ttlMinutes),
   });
-  if (error) throw new Error(`getCachedResponse failed: ${error.message}`);
+  if (error) throw error;
   return (data as AskResponse | null) ?? null;
 }
 
@@ -76,7 +76,7 @@ export async function setCachedResponse(questionHash: string, response: AskRespo
   const { error } = await database()
     .from("response_cache")
     .upsert({ question_hash: questionHash, response, created_at: new Date().toISOString() }, { onConflict: "question_hash" });
-  if (error) throw new Error(`setCachedResponse failed: ${error.message}`);
+  if (error) throw error;
 }
 
 /** Used when an operator approves a correction (see lib/inbox.ts): without
@@ -85,19 +85,19 @@ export async function setCachedResponse(questionHash: string, response: AskRespo
  *  (the response-cache-never-auto-invalidates gotcha, HANDOFF.md #8). */
 export async function deleteCachedResponse(questionHash: string): Promise<void> {
   const { error } = await database().from("response_cache").delete().eq("question_hash", questionHash);
-  if (error) throw new Error(`deleteCachedResponse failed: ${error.message}`);
+  if (error) throw error;
 }
 
 /** Atomic charge (or refund, with a negative amount). Returns the day's new total. */
 export async function adjustSpend(amountUsd: number): Promise<number> {
   const { data, error } = await database().rpc("increment_spend", { p_amount: amountUsd });
-  if (error) throw new Error(`adjustSpend failed: ${error.message}`);
+  if (error) throw error;
   return Number(data);
 }
 
 export async function getTodaySpend(): Promise<number> {
   const { data, error } = await database().rpc("get_today_spend");
-  if (error) throw new Error(`getTodaySpend failed: ${error.message}`);
+  if (error) throw error;
   return Number(data ?? 0);
 }
 

@@ -39,7 +39,7 @@ export async function retrieve(
   });
 
   if (error) {
-    throw new Error(`retrieve: match_passages failed: ${error.message}`);
+    throw error;
   }
 
   // The client isn't generated against a typed schema, so `data` comes back untyped
