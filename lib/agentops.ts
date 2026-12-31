@@ -21,7 +21,6 @@ type Result = {
   ref?: string;
   failed?: boolean;
   skip?: boolean;
-  output?: number;
   timing?: Record<string, number | undefined>;
 };
 type Step = {
@@ -32,13 +31,36 @@ type Step = {
   duration_ms: number;
   status: string;
 };
+type Totals = {
+  calls: number;
+  measured: number;
+  priced: number;
+  input: number;
+  cached: number;
+  output: number;
+  usd: number;
+  models: Set<string>;
+  rejected?: number;
+};
+export type Traffic = 'customer' | 'demo' | 'check' | 'unknown';
+const kinds = ['customer', 'demo', 'check', 'unknown'];
+// USD per million tokens (input, cached input, output). Costs derived from these are
+// estimates: they exclude embeddings and billing adjustments. A model missing here has
+// no known cost.
+const PRICE_VERSION = 'openai-2026-12';
+const PRICES: Record<string, [number, number, number]> = {
+  'gpt-4.1-mini': [0.4, 0.1, 1.6],
+  'gpt-5-mini': [0.25, 0.025, 2],
+  'gpt-5.4-mini': [0.75, 0.075, 4.5],
+};
 type Context = {
   start: number;
   steps: Step[];
   parent?: string;
-  cost: { usd?: number; input?: number; output?: number; rejected?: number };
+  totals: Totals;
 };
 const storage = new AsyncLocalStorage<Context>();
+const trafficStore = new AsyncLocalStorage<Traffic>();
 const id = () => randomUUID().replace(/-/g, '');
 const label = (s?: string) =>
   s && /^[a-zA-Z0-9_.-]{1,48}$/.test(s) ? s : 'unknown';
@@ -73,13 +95,19 @@ function exportTask(
   duration: number,
   steps: Step[],
   result: Result,
-  metrics?: Context['cost'],
+  totals?: Totals,
 ) {
   try {
     const cfg = config();
     if (!cfg || result.skip) return;
     const attrs = result.attributes || {};
-    const cost = metrics?.usd;
+    // Report totals only when every call was measured. A partial sum would mislead.
+    const measured =
+      totals && totals.calls > 0 && totals.measured === totals.calls;
+    const priced = measured && totals.priced === totals.calls;
+    const models = totals ? [...totals.models] : [];
+    // An operator probe overrides whatever the application says about its input.
+    const forced = process.env.AGENTOPS_TRAFFIC;
     const spans = steps.slice(0, 96);
     let start = 0;
     for (const [name, value] of Object.entries(result.timing || {})) {
@@ -112,12 +140,17 @@ function exportTask(
       release: label(
         process.env.AGENTOPS_RELEASE ||
           process.env.VERCEL_GIT_COMMIT_SHA ||
-          (process.env.VERCEL ? 'neon-gte-v1' : '') ||
+          // Set for CLI deployments, which have no commit.
+          process.env.VERCEL_DEPLOYMENT_ID ||
           'local',
       ),
       execution: result.failed ? 'error' : 'ok',
       decision: label(result.decision),
       reason: result.reason ? label(result.reason) : undefined,
+      traffic:
+        forced && kinds.includes(forced)
+          ? forced
+          : trafficStore.getStore() || 'unknown',
       duration_ms: ms(duration),
       spans,
       attributes: {
@@ -127,24 +160,21 @@ function exportTask(
         grounded: attrs.grounded,
         cache_hit: attrs.cache_hit,
         evidence_count: attrs.evidence_count,
-        rejected_count: attrs.rejected_count ?? metrics?.rejected,
+        rejected_count: attrs.rejected_count ?? totals?.rejected,
         recovered: attrs.recovered,
-        model: process.env.AGENTOPS_MODEL
-          ? label(process.env.AGENTOPS_MODEL)
-          : undefined,
+        model:
+          models.length > 1 ? 'multiple' : models.length ? models[0] : undefined,
         prompt_version: process.env.AGENTOPS_PROMPT_VERSION
           ? label(process.env.AGENTOPS_PROMPT_VERSION)
           : undefined,
       },
       usage: {
-        cost_usd: cost,
-        source: cost === undefined ? 'unknown' : 'estimated',
-        output_tokens: result.output ?? metrics?.output,
-        input_tokens: metrics?.input,
-        price_version:
-          cost === undefined
-            ? undefined
-            : label(process.env.AGENTOPS_PRICE_VERSION || 'app-estimate'),
+        source: priced ? 'estimated' : measured ? 'reported' : 'unknown',
+        input_tokens: measured ? totals.input : undefined,
+        cached_tokens: measured ? totals.cached : undefined,
+        output_tokens: measured ? totals.output : undefined,
+        cost_usd: priced ? Number(totals.usd.toFixed(8)) : undefined,
+        price_version: priced ? PRICE_VERSION : undefined,
       },
     };
     const body = JSON.stringify([event]);
@@ -219,15 +249,33 @@ export function opsRecord(
 }
 export function opsRejected(n: number) {
   const c = storage.getStore();
-  if (c) c.cost.rejected = n;
+  if (c) c.totals.rejected = n;
 }
-export function opsCost(usd: number, input?: number, output?: number) {
-  const c = storage.getStore();
-  if (c && Number.isFinite(usd) && usd >= 0) {
-    c.cost.usd = (c.cost.usd || 0) + usd;
-    c.cost.input = input;
-    c.cost.output = output;
-  }
+/** Label every task started inside `fn`. Only pass a kind the caller can prove. */
+export function opsTraffic<T>(kind: Traffic, fn: () => T): T {
+  return trafficStore.run(kind, fn);
+}
+/** Add one provider call. Missing token counts make the task total unknown. */
+export function opsUsage(
+  model: string,
+  usage?: { input?: number; cached?: number; output?: number },
+) {
+  const t = storage.getStore()?.totals;
+  if (!t) return;
+  t.calls++;
+  t.models.add(label(model));
+  const { input, output, cached = 0 } = usage || {};
+  if (!Number.isSafeInteger(input) || !Number.isSafeInteger(output)) return;
+  t.measured++;
+  t.input += input!;
+  t.cached += cached;
+  t.output += output!;
+  const price = PRICES[model];
+  if (!price) return;
+  t.priced++;
+  t.usd +=
+    ((input! - cached) * price[0] + cached * price[1] + output! * price[2]) /
+    1e6;
 }
 export async function opsStep<T>(
   name: string,
@@ -261,7 +309,20 @@ export async function opsTrace<T>(
   summarize: (value: T) => Result,
 ): Promise<T> {
   if (!config()) return fn();
-  const c: Context = { start: performance.now(), steps: [], cost: {} };
+  const c: Context = {
+    start: performance.now(),
+    steps: [],
+    totals: {
+      calls: 0,
+      measured: 0,
+      priced: 0,
+      input: 0,
+      cached: 0,
+      output: 0,
+      usd: 0,
+      models: new Set(),
+    },
+  };
   let result: Result = {
     decision: 'unresolved',
     failed: true,
@@ -282,7 +343,7 @@ export async function opsTrace<T>(
       performance.now() - c.start,
       c.steps,
       result,
-      c.cost,
+      c.totals,
     );
   }
 }

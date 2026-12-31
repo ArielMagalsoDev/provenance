@@ -4,8 +4,8 @@ A retrieval system that answers only from its source documents and refuses — v
 with the evidence shown — when those documents don't support an answer. Live at
 **[provenance.arielmagalso.com](https://provenance.arielmagalso.com)**.
 
-**Stack:** Next.js · TypeScript · Tailwind · shadcn/ui · Supabase Postgres + pgvector ·
-Claude API · Cloudflare Turnstile · Vercel
+**Stack:** Next.js · TypeScript · Tailwind · shadcn/ui · Neon Postgres + pgvector ·
+OpenAI API (`gpt-4.1-mini`) · Cloudflare Turnstile · Vercel
 
 ## The problem
 
@@ -103,9 +103,16 @@ workspace-overlay behavior.
 | adversarial | 9 | 100.0% | 0.0% | 0.0% | 1199ms |
 | **overall** | 45 | **100.0%** | **0.0%** | **0.0%** | 4151ms |
 
+> This scorecard was recorded on an earlier release that used Claude Haiku. The live site now uses
+> `gpt-4.1-mini`, so do not read these numbers as a measurement of production.
+
 **Fabrication rate — answered when it should have refused — is the headline metric.**
 Latency figures are for the local pipeline, not the deployed edge (evals call `lib/`
 directly, bypassing Turnstile/rate-limit/HTTP).
+
+A release comparison is ready but has not been run yet. `npm run experiment` tests three versions
+of the verification step on 65 cases, 22 of them held out, three times each, and stops at a
+spend cap. `npm run gate` then fails any release that makes even one case worse.
 
 This scorecard is the result of two real bugs the eval suite caught and that got fixed
 during development, not a number that was true on the first try — see
@@ -158,22 +165,21 @@ limit costs nothing — no embedding call, no generation call, no grounding call
 alternative (screen after generating, so you can log what you almost said) is common in
 weaker implementations and is exactly what a spend cap is supposed to prevent.
 
-### Why Haiku for every model call, and Supabase embeddings instead of OpenAI
+### Why one small model for every call, and local embeddings
 
 This is a demo, not a quality benchmark — cost discipline is part of the engineering
 story, not a compromise on it. Every model call (screening classifier, generation,
-claim decomposition, entailment scoring) uses Haiku; there's no Sonnet call anywhere in
-the pipeline. Combined with Supabase's free built-in `gte-small` embedding model
-(384 dims, runs in a Supabase Edge Function, no OpenAI key), an uncached query costs
-roughly $0.003-0.005. See [Tradeoffs](#tradeoffs-and-limitations) for what this costs
+claim decomposition, entailment scoring) uses `gpt-4.1-mini`. Earlier releases used Claude
+Haiku. Embeddings come from `gte-small` (384 dims), run in-process with ONNX, so they have no
+per-call charge. Token usage and estimated cost are recorded for every uncached question. See [Tradeoffs](#tradeoffs-and-limitations) for what this costs
 in retrieval/generation quality.
 
 ---
 
 ## Tradeoffs and limitations
 
-**Same-model self-grading is a real weakness.** Haiku generates the answer, and Haiku
-also decomposes it into claims and scores their entailment. A model is more likely to
+**Same-model self-grading is a real weakness.** One model generates the answer, and the same
+model also decomposes it into claims and scores their entailment. A model is more likely to
 rate its own output favorably than an independent judge would. The lexical-overlap
 sanity check (`lib/ground.ts`) is a small, non-LLM countermeasure — it caps a claim's
 score when it shares almost no vocabulary with any retrieved passage — but it's a
@@ -193,8 +199,8 @@ mitigated for the cases in this eval set.
 
 **Citations are derived from verified support, not the model's self-report — and that
 distinction mattered in practice.** `lib/generate.ts` asks the model to both write an
-answer and separately list which passages it used. During eval iteration, Haiku
-repeatedly wrote a fully specific, correctly-grounded answer while leaving that
+answer and separately list which passages it used. During eval iteration, Claude Haiku (the model
+at the time) repeatedly wrote a fully specific, correctly-grounded answer while leaving that
 citations array empty — the two parts of a single structured-output call drifting out
 of sync. `deriveCitations()` in `lib/ground.ts` sidesteps this by deriving the citations
 shown to the user from `supportingPassageIds` on each claim the grounding layer already
@@ -223,8 +229,8 @@ a `k` value chosen from a real sweep instead of inherited from a spec's mockup.
 
 ## Stack
 
-Next.js (App Router, TypeScript strict) · Tailwind · Supabase Postgres + pgvector ·
-Supabase `gte-small` embeddings via an Edge Function · Claude Haiku for every model
+Next.js (App Router, TypeScript strict) · Tailwind · Neon Postgres + pgvector ·
+in-process `gte-small` embeddings (ONNX) · `gpt-4.1-mini` for every model
 call · Postgres-backed rate limiting / cache / spend cap (no Redis) · Cloudflare
 Turnstile · Vercel.
 
@@ -236,15 +242,15 @@ Turnstile · Vercel.
 git clone https://github.com/ArielMagalsoDev/provenance.git
 cd provenance
 npm install
-cp .env.example .env.local   # fill in ANTHROPIC_API_KEY and Supabase keys
+cp .env.example .env.local   # fill in OPENAI_API_KEY and DATABASE_URL
+npm run migrate               # create the schema
 npm run ingest                # chunk, embed, upsert the corpus
 npm run warm-cache             # pre-warm the 3 example questions (budget-exhausted fallback)
 npm run evals                  # optional — regenerates evals/results.md
 npm run dev
 ```
 
-Requires a Supabase project with the migrations in `supabase/migrations/` applied, and
-the `embed` Edge Function in `supabase/functions/embed/` deployed. `.env.example`'s
+Requires a Postgres database with pgvector. See [NEON.md](NEON.md) for setup. `.env.example`'s
 Turnstile keys default to Cloudflare's published "always passes" test keys, which work
 for local dev with no Cloudflare account — swap them for real ones before sharing a
 public URL.

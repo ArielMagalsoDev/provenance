@@ -9,6 +9,10 @@
     "ingest": "tsx scripts/ingest.ts",
     "warm-cache": "tsx scripts/warm-cache.ts",
     "evals": "tsx evals/run.ts",
+    "experiment": "tsx evals/experiment.ts",
+    "test:gate": "node --test evals/gate.test.mjs",
+    "gate": "node evals/gate.mjs",
+    "typecheck": "next typegen && tsc --noEmit",
     "migrate": "node scripts/migrate.mjs",
     "usage": "node scripts/usage.mjs",
     "verify:neon": "tsx scripts/verify-neon.ts"
