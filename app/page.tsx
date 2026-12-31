@@ -338,7 +338,7 @@ export default function Home() {
               <Link className="ah-pill ah-pill-dark" href="/demo">Run the 90-second demo <ArrowIcon /></Link>
               <Link className="ah-pill ah-pill-light" href="/architecture">Inspect the architecture <ArrowIcon /></Link>
             </div>
-            <div className="ah-hero-stack" aria-label="Core technology"><span>Next.js</span><span>TypeScript</span><span>Postgres + pgvector</span><span>Claude API</span><span>Supabase</span></div>
+            <div className="ah-hero-stack" aria-label="Core technology"><span>Next.js</span><span>TypeScript</span><span>Postgres + pgvector</span><span>OpenAI API</span><span>Neon</span></div>
             <div className="ah-hero-meta"><a href="mailto:hello@arielmagalso.com">Email</a><a href="https://arielmagalso.com" target="_blank" rel="noopener noreferrer">Portfolio</a><a href="https://github.com/ArielMagalsoDev/provenance" target="_blank" rel="noopener noreferrer">Source</a><a href="https://www.linkedin.com/in/magalsoariel" target="_blank" rel="noopener noreferrer">LinkedIn</a></div>
           </Reveal>
         </div>

@@ -64,10 +64,10 @@ export function workspaceExpiresAt(from: Date = new Date()): string {
  *  workspace-scoped at all — a visitor with a workspace cookie but no
  *  (or expired) overlay content should hit the ordinary shared cache, not a
  *  permanently-empty workspace-scoped bucket. Import lazily to avoid a
- *  circular import with lib/supabaseAdmin at module-eval time. */
+ *  circular import with lib/database at module-eval time. */
 export async function hasWorkspaceContent(workspaceId: string): Promise<boolean> {
-  const { getSupabaseAdmin } = await import("./supabaseAdmin");
-  const { data, error } = await getSupabaseAdmin()
+  const { database } = await import("./database");
+  const { data, error } = await database()
     .from("passages")
     .select("id")
     .eq("workspace_id", workspaceId)

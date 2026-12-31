@@ -6,7 +6,7 @@
 // gates it, alongside strict file-size, page, character, and chunk limits.
 import { randomUUID } from "node:crypto";
 import { NextResponse } from "next/server";
-import { getSupabaseAdmin } from "@/lib/supabaseAdmin";
+import { database } from "@/lib/database";
 import { embedTexts } from "@/lib/embed";
 import { extractPdfText } from "@/lib/pdf";
 import { chunkDocument, approxTokens } from "@/lib/chunk";
@@ -121,7 +121,7 @@ export async function POST(req: Request) {
       origin: "uploaded" as const,
     }));
 
-    const { error } = await getSupabaseAdmin().from("passages").upsert(rows, { onConflict: "id" });
+    const { error } = await database().from("passages").upsert(rows, { onConflict: "id" });
     if (error) throw new Error(`upload upsert failed: ${error.message}`);
 
     const res = NextResponse.json({

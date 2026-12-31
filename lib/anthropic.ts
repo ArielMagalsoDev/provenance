@@ -1,30 +1,10 @@
-// Single shared Anthropic client. Every model call in this project uses Haiku — see
-// CLAUDE.md "Stack (fixed — amended)" for why (this is a cost-first portfolio demo,
-// not a quality benchmark).
-//
-// No `import "server-only"` guard — see the note in lib/supabaseAdmin.ts. This module
-// is also imported by evals/run.ts under plain Node.
-//
-// Lazily constructed — see the same note in lib/supabaseAdmin.ts on why (avoids
-// throwing at `next build` time on a machine without .env populated).
-import Anthropic from "@anthropic-ai/sdk";
-
-export const HAIKU_MODEL = "claude-haiku-4-5-20251001";
-
-let client: Anthropic | null = null;
-
-export function getAnthropic(): Anthropic {
-  if (client) return client;
-
-  const apiKey = process.env.ANTHROPIC_API_KEY;
-  if (!apiKey) {
-    throw new Error("Missing ANTHROPIC_API_KEY. Copy .env.example to .env.local and fill it in.");
-  }
-
-  client = new Anthropic({ apiKey });
-  return client;
-}
-
+import OpenAI from "openai";
+import { opsUsage } from "./agentops";
+export const OPENAI_MODEL = process.env.OPENAI_TEXT_MODEL || "gpt-4.1-mini";
+let client: OpenAI | null = null;
+type TextRequest = { model: string; max_tokens: number; temperature?: number; system: string; messages: { role: "user"; content: string }[] };
+function getClient(): OpenAI { if (!client) { const apiKey = process.env.OPENAI_API_KEY; if (!apiKey) throw new Error("Missing OPENAI_API_KEY"); client = new OpenAI({ apiKey }); } return client; }
+export async function createTextMessage(args: TextRequest) { const response = await getClient().chat.completions.create({ model: args.model, max_tokens: args.max_tokens, temperature: args.temperature, messages: [{ role: "system", content: args.system }, ...args.messages] }); opsUsage(args.model, { input: response.usage?.prompt_tokens, cached: response.usage?.prompt_tokens_details?.cached_tokens, output: response.usage?.completion_tokens }); return { content: [{ type: "text" as const, text: response.choices[0]?.message.content ?? "" }], usage: { output_tokens: response.usage?.completion_tokens ?? 0 } }; }
 /** Strips ```json ... ``` or ``` ... ``` code fences a model sometimes wraps JSON in. */
 export function stripCodeFences(text: string): string {
   const trimmed = text.trim();

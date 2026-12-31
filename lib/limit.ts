@@ -3,9 +3,9 @@
 // Every model call's max_tokens is capped in generate.ts /
 // ground.ts / screen.ts, not here.
 //
-// No `import "server-only"` guard — see the note in lib/supabaseAdmin.ts.
+// No `import "server-only"` guard — see the note in lib/database.ts.
 import { createHash } from "node:crypto";
-import { getSupabaseAdmin } from "./supabaseAdmin";
+import { database } from "./database";
 import type { AskResponse } from "./types";
 
 const RATE_LIMIT_PER_HOUR = Number(process.env.RATE_LIMIT_PER_HOUR ?? 10);
@@ -49,7 +49,7 @@ export function hashQuestion(question: string, workspaceKeyPart?: string): strin
 
 /** Atomic, race-safe: serializes concurrent callers with the same IP via an advisory lock. */
 export async function checkRateLimit(ipHash: string): Promise<boolean> {
-  const { data, error } = await getSupabaseAdmin().rpc("check_rate_limit", {
+  const { data, error } = await database().rpc("check_rate_limit", {
     p_key: ipHash,
     p_limit: RATE_LIMIT_PER_HOUR,
     p_window_minutes: 60,
@@ -64,7 +64,7 @@ export async function checkRateLimit(ipHash: string): Promise<boolean> {
 // visitor could get a "correct-looking" cached answer citing a document that
 // already expired and was removed. Must be a whole number (Postgres int).
 export async function getCachedResponse(questionHash: string, ttlMinutes: number = CACHE_TTL_MINUTES): Promise<AskResponse | null> {
-  const { data, error } = await getSupabaseAdmin().rpc("get_cached_response", {
+  const { data, error } = await database().rpc("get_cached_response", {
     p_hash: questionHash,
     p_ttl_minutes: Math.round(ttlMinutes),
   });
@@ -73,7 +73,7 @@ export async function getCachedResponse(questionHash: string, ttlMinutes: number
 }
 
 export async function setCachedResponse(questionHash: string, response: AskResponse): Promise<void> {
-  const { error } = await getSupabaseAdmin()
+  const { error } = await database()
     .from("response_cache")
     .upsert({ question_hash: questionHash, response, created_at: new Date().toISOString() }, { onConflict: "question_hash" });
   if (error) throw new Error(`setCachedResponse failed: ${error.message}`);
@@ -84,19 +84,19 @@ export async function setCachedResponse(questionHash: string, response: AskRespo
  *  refusal for up to 24h even though the corpus now has an answer for it
  *  (the response-cache-never-auto-invalidates gotcha, HANDOFF.md #8). */
 export async function deleteCachedResponse(questionHash: string): Promise<void> {
-  const { error } = await getSupabaseAdmin().from("response_cache").delete().eq("question_hash", questionHash);
+  const { error } = await database().from("response_cache").delete().eq("question_hash", questionHash);
   if (error) throw new Error(`deleteCachedResponse failed: ${error.message}`);
 }
 
 /** Atomic charge (or refund, with a negative amount). Returns the day's new total. */
 export async function adjustSpend(amountUsd: number): Promise<number> {
-  const { data, error } = await getSupabaseAdmin().rpc("increment_spend", { p_amount: amountUsd });
+  const { data, error } = await database().rpc("increment_spend", { p_amount: amountUsd });
   if (error) throw new Error(`adjustSpend failed: ${error.message}`);
   return Number(data);
 }
 
 export async function getTodaySpend(): Promise<number> {
-  const { data, error } = await getSupabaseAdmin().rpc("get_today_spend");
+  const { data, error } = await database().rpc("get_today_spend");
   if (error) throw new Error(`getTodaySpend failed: ${error.message}`);
   return Number(data ?? 0);
 }

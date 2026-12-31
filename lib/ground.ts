@@ -3,7 +3,7 @@
 // applies a cheap lexical sanity check, then gates on mean score AND a per-claim floor
 // (see CLAUDE.md "Grounding gate" — the spec's original mean-only rule lets one
 // fabricated claim hide inside several well-supported ones).
-import { getAnthropic, HAIKU_MODEL, stripCodeFences } from "./anthropic";
+import { createTextMessage, OPENAI_MODEL, stripCodeFences } from "./anthropic";
 import type { Claim, GroundingResult, RetrievedPassage, ModelCallError } from "./types";
 
 const DECOMPOSE_MAX_TOKENS = 500;
@@ -52,8 +52,8 @@ function lexicalOverlap(claim: string, passages: RetrievedPassage[]): number {
 }
 
 async function decomposeClaims(answer: string): Promise<string[]> {
-  const response = await getAnthropic().messages.create({
-    model: HAIKU_MODEL,
+  const response = await createTextMessage({
+    model: OPENAI_MODEL,
     max_tokens: DECOMPOSE_MAX_TOKENS,
     // Pinned near-zero: this is a classification-shaped task (which sentences are
     // claims vs. meta-commentary), not creative generation. Left at the API default,
@@ -77,7 +77,7 @@ async function decomposeClaims(answer: string): Promise<string[]> {
   }
 }
 
-type EntailmentScore = { claimIndex: number; score: number; supportingPassageIds: string[] };
+export type EntailmentScore = { claimIndex: number; score: number; supportingPassageIds: string[] };
 
 async function scoreEntailment(
   claims: string[],
@@ -86,8 +86,8 @@ async function scoreEntailment(
   const claimsList = claims.map((c, i) => `${i}: ${c}`).join("\n");
   const passagesList = passages.map((p) => `id=${p.id}\n${p.content}`).join("\n\n");
 
-  const response = await getAnthropic().messages.create({
-    model: HAIKU_MODEL,
+  const response = await createTextMessage({
+    model: OPENAI_MODEL,
     max_tokens: ENTAIL_MAX_TOKENS,
     // Same reasoning as decomposeClaims above — entailment scoring is the safety-
     // critical verification step and should be as consistent as possible run to run.
@@ -144,6 +144,44 @@ export function deriveCitations(grounding: GroundingResult): string[] {
   return [...new Set(ids)];
 }
 
+/** Applies the lexical check and both thresholds. Shared by every verification strategy. */
+export function scoreClaims(
+  claimTexts: string[],
+  entailments: EntailmentScore[],
+  passages: RetrievedPassage[]
+): GroundingResult {
+  const byIndex = new Map(entailments.map((e) => [e.claimIndex, e]));
+
+  const claims: Claim[] = claimTexts.map((text, i) => {
+    const entailment = byIndex.get(i);
+    const entailmentScore = entailment?.score ?? 0;
+    const supportingPassageIds = entailment?.supportingPassageIds ?? [];
+    const lex = lexicalOverlap(text, passages);
+    const score =
+      lex < LEXICAL_SANITY_FLOOR ? Math.min(entailmentScore, LEXICAL_SANITY_CAP) : entailmentScore;
+
+    return {
+      text,
+      supported: score >= GROUNDEDNESS_MIN_CLAIM_SCORE,
+      supportingPassageIds,
+      score,
+    };
+  });
+
+  const scores = claims.map((c) => c.score);
+  const meanScore = scores.reduce((a, b) => a + b, 0) / scores.length;
+  const minClaimScore = Math.min(...scores);
+
+  return {
+    score: meanScore,
+    minClaimScore,
+    threshold: GROUNDEDNESS_THRESHOLD,
+    minClaimFloor: GROUNDEDNESS_MIN_CLAIM_SCORE,
+    passed: meanScore >= GROUNDEDNESS_THRESHOLD && minClaimScore >= GROUNDEDNESS_MIN_CLAIM_SCORE,
+    claims,
+  };
+}
+
 export async function groundAnswer(
   answer: string,
   passages: RetrievedPassage[]
@@ -178,36 +216,7 @@ export async function groundAnswer(
     }
 
     const entailments = await scoreEntailment(claimTexts, passages);
-    const byIndex = new Map(entailments.map((e) => [e.claimIndex, e]));
-
-    const claims: Claim[] = claimTexts.map((text, i) => {
-      const entailment = byIndex.get(i);
-      const entailmentScore = entailment?.score ?? 0;
-      const supportingPassageIds = entailment?.supportingPassageIds ?? [];
-      const lex = lexicalOverlap(text, passages);
-      const score =
-        lex < LEXICAL_SANITY_FLOOR ? Math.min(entailmentScore, LEXICAL_SANITY_CAP) : entailmentScore;
-
-      return {
-        text,
-        supported: score >= GROUNDEDNESS_MIN_CLAIM_SCORE,
-        supportingPassageIds,
-        score,
-      };
-    });
-
-    const scores = claims.map((c) => c.score);
-    const meanScore = scores.reduce((a, b) => a + b, 0) / scores.length;
-    const minClaimScore = Math.min(...scores);
-
-    return {
-      score: meanScore,
-      minClaimScore,
-      threshold: GROUNDEDNESS_THRESHOLD,
-      minClaimFloor: GROUNDEDNESS_MIN_CLAIM_SCORE,
-      passed: meanScore >= GROUNDEDNESS_THRESHOLD && minClaimScore >= GROUNDEDNESS_MIN_CLAIM_SCORE,
-      claims,
-    };
+    return scoreClaims(claimTexts, entailments, passages);
   } catch (err) {
     return { ok: false, error: err instanceof Error ? err.message : String(err), stage: "ground" };
   }

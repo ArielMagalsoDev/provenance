@@ -43,7 +43,7 @@ export default function ArchitecturePage() {
           { label: "System", value: "Evidence-bound support automation" },
           { label: "Corpus", value: "Versioned Markdown + Postgres" },
           { label: "Retrieval", value: "Exact pgvector comparison" },
-          { label: "Model", value: "Claude Haiku" },
+          { label: "Model", value: "GPT-4.1 mini (default)" },
           { label: "Deploy", value: "Next.js on Vercel" },
         ]}
         actions={<><Link className="text-link" href="/demo">Run the pipeline →</Link><a className="text-link" href="https://github.com/ArielMagalsoDev/provenance" target="_blank" rel="noopener noreferrer">View source<ArrowUpRight /></a></>}

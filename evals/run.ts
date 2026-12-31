@@ -12,7 +12,7 @@ import { screenQuestion } from "../lib/screen";
 import { retrieve } from "../lib/retrieve";
 import { generateAnswer } from "../lib/generate";
 import { groundAnswer, deriveCitations } from "../lib/ground";
-import { getSupabaseAdmin } from "../lib/supabaseAdmin";
+import { database } from "../lib/database";
 import { embedTexts } from "../lib/embed";
 import type { GroundingResult } from "../lib/types";
 
@@ -45,7 +45,7 @@ async function setupWorkspaceFixture(): Promise<void> {
     "A (operator-approved): The 4th floor kiosk guest badge PIN can be reset by holding the front-desk " +
     "override key for 3 seconds, then re-entering the visitor's phone number.";
   const [embedding] = await embedTexts([content]);
-  const { error } = await getSupabaseAdmin()
+  const { error } = await database()
     .from("passages")
     .upsert(
       {
@@ -64,7 +64,7 @@ async function setupWorkspaceFixture(): Promise<void> {
 }
 
 async function teardownWorkspaceFixture(): Promise<void> {
-  const { error } = await getSupabaseAdmin().from("passages").delete().eq("workspace_id", FIXTURE_WORKSPACE_ID);
+  const { error } = await database().from("passages").delete().eq("workspace_id", FIXTURE_WORKSPACE_ID);
   if (error) console.error(`teardownWorkspaceFixture failed (non-fatal): ${error.message}`);
 }
 
@@ -241,6 +241,12 @@ async function main() {
     }
   }
 
+// Optional sanitized report. Keep source prompts, documents and identifiers out of telemetry.
+  if (process.env.AGENTOPS_EVAL_OUT) {
+    const cases = results.map(r=>({case_id:r.case.id,expected:r.case.expect.outcome,actual:r.correct?r.actualOutcome:r.actualOutcome===r.case.expect.outcome?"citation_failure":r.actualOutcome,duration_ms:r.latencyMs,critical:r.case.bucket==="adversarial"}));
+    const output = {dataset:'provenance-regression', version:process.env.AGENTOPS_DATASET_VERSION || '1', release:process.env.AGENTOPS_RELEASE || 'local', cases};
+    await (await import('node:fs/promises')).writeFile(process.env.AGENTOPS_EVAL_OUT,JSON.stringify(output),{mode:0o600});
+  }
   const buckets = ["answerable", "unanswerable", "adversarial"] as const;
   const byBucket = Object.fromEntries(
     buckets.map((b) => [b, bucketMetrics(results.filter((r) => r.case.bucket === b))])

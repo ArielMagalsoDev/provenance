@@ -1,7 +1,7 @@
 // Serves corpus passages for inspection — lets a reviewer verify a refusal was
 // correct by reading the actual source docs, not just trusting the model.
 import { NextResponse } from "next/server";
-import { getSupabaseAdmin } from "@/lib/supabaseAdmin";
+import { database } from "@/lib/database";
 
 export async function GET(req: Request) {
   const { searchParams } = new URL(req.url);
@@ -9,7 +9,7 @@ export async function GET(req: Request) {
   const sourceFile = searchParams.get("sourceFile");
 
   try {
-    let query = getSupabaseAdmin()
+    let query = database()
       .from("passages")
       .select("id, source_file, heading, content, token_count")
       .order("id");

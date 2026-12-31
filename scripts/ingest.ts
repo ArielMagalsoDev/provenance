@@ -12,7 +12,7 @@ loadEnv({ path: ".env.local" });
 import { readFileSync, readdirSync } from "node:fs";
 import { join, basename } from "node:path";
 import { embedTexts } from "../lib/embed";
-import { getSupabaseAdmin } from "../lib/supabaseAdmin";
+import { database } from "../lib/database";
 import { approxTokens, splitIntoSections, flattenUnits, chunkUnits } from "../lib/chunk";
 
 const CORPUS_DIR = join(__dirname, "..", "corpus");
@@ -68,10 +68,10 @@ async function main() {
     );
   }
 
-  console.log("Embedding (fanning out to the Supabase edge function, one call per passage)...");
+  console.log("Embedding (local GTE-small)...");
   const embeddings = await embedTexts(passages.map((p) => p.content));
 
-  console.log("Upserting into Supabase...");
+  console.log("Upserting into Neon...");
   const rows = passages.map((p, i) => ({
     id: p.id,
     source_file: p.sourceFile,
@@ -85,7 +85,7 @@ async function main() {
   const UPSERT_BATCH = 50;
   for (let i = 0; i < rows.length; i += UPSERT_BATCH) {
     const batch = rows.slice(i, i + UPSERT_BATCH);
-    const { error } = await getSupabaseAdmin().from("passages").upsert(batch, { onConflict: "id" });
+    const { error } = await database().from("passages").upsert(batch, { onConflict: "id" });
     if (error) throw new Error(`upsert failed: ${error.message}`);
   }
 

@@ -9,7 +9,8 @@ const nextConfig: NextConfig = {
   // route. Not in Next's pre-approved auto-exempt list (see
   // serverExternalPackages docs) — @react-pdf/renderer is on it for PDF
   // *generation*, nothing covers PDF *parsing*.
-  serverExternalPackages: ["unpdf"],
+  serverExternalPackages: ["unpdf","onnxruntime-web","@huggingface/tokenizers"],
+  outputFileTracingIncludes: {"/*":["./models/*","./node_modules/onnxruntime-web/dist/ort-wasm-simd-threaded*.wasm","./node_modules/onnxruntime-web/dist/ort-wasm-simd-threaded*.mjs"]},
 };
 
 export default nextConfig;

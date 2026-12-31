@@ -1,53 +1,38 @@
-// Embeddings via Supabase's built-in gte-small model (384 dims), wrapped by the
-// `embed` Edge Function deployed in supabase/functions/embed. No OpenAI key — see
-// CLAUDE.md "Stack (fixed — amended)" for why.
-//
-// One text per edge-function call, fanned out here with bounded concurrency — not
-// server-side batching. An earlier version sent a batch and looped model.run() inside
-// one invocation; that crashed with WORKER_RESOURCE_LIMIT once cumulative content in
-// the loop got large enough (looked count-based at first, but was really memory
-// pressure accumulating across repeated model calls in one Deno isolate). See the note
-// in supabase/functions/embed/index.ts.
-import { getSupabaseAdmin } from "./supabaseAdmin";
-
-// 8, not 5: the workspace-upload route now races this against a hard wall-clock
-// budget (see EMBED_BUDGET_MS in app/api/workspace/upload/route.ts) because
-// Vercel Hobby caps functions at 10s regardless of maxDuration — fewer
-// sequential rounds directly buys back margin against that ceiling.
-const CONCURRENCY = 8;
-
-export type EmbedError = { ok: false; error: string; stage: "embed" };
-
-async function embedOne(text: string): Promise<number[]> {
-  const { data, error } = await getSupabaseAdmin().functions.invoke<{ embedding: number[] }>(
-    "embed",
-    { body: { text } }
-  );
-  if (error) {
-    throw new Error(`embed function error: ${error.message}`);
-  }
-  if (!data?.embedding) {
-    throw new Error("embed function returned a malformed response");
-  }
-  return data.embedding;
+import {Tokenizer} from '@huggingface/tokenizers'
+import * as ort from 'onnxruntime-web'
+import {readFileSync} from 'node:fs'
+import {join} from 'node:path'
+import {createHash} from 'node:crypto'
+export type EmbedError={ok:false;error:string;stage:'embed'}
+const model=(s:string)=>join(process.cwd(),'models',s)
+let instance:Promise<ort.InferenceSession>|undefined
+let tokenizer:Tokenizer|undefined
+const cache=new Map<string,Promise<number[]>>()
+let tail:Promise<unknown>=Promise.resolve()
+async function encode(text:string){
+ ort.env.wasm.numThreads=1
+ tokenizer??=new Tokenizer(JSON.parse(readFileSync(model('tokenizer.json'),'utf8')),JSON.parse(readFileSync(model('tokenizer_config.json'),'utf8')))
+ const ids=tokenizer.encode(text).ids
+ if(ids.length>512)ids.splice(511,ids.length-512)
+ const tensor=(a:number[])=>new ort.Tensor('int64',BigInt64Array.from(a.map(BigInt)),[1,a.length])
+ instance??=ort.InferenceSession.create(model('model_quantized.onnx'),{executionProviders:['wasm']}).catch(e=>{instance=undefined;throw e})
+ const out=await (await instance).run({input_ids:tensor(ids),attention_mask:tensor(ids.map(()=>1)),token_type_ids:tensor(ids.map(()=>0))})
+ const data=out.last_hidden_state.data as Float32Array
+ if(data.length!==ids.length*384)throw Error('Unexpected embedding shape')
+ const v=Array(384).fill(0) as number[]
+ for(let i=0;i<data.length;i++)v[i%384]+=data[i]
+ const norm=Math.hypot(...v)
+ if(!Number.isFinite(norm)||!norm)throw Error('Invalid embedding')
+ return v.map(n=>n/norm)
 }
-
-/** Embeds any number of texts, fanning out with bounded concurrency. */
-export async function embedTexts(texts: string[]): Promise<number[][]> {
-  const results: number[][] = new Array(texts.length);
-  let next = 0;
-
-  async function worker() {
-    while (next < texts.length) {
-      const i = next++;
-      results[i] = await embedOne(texts[i]);
-    }
-  }
-
-  await Promise.all(Array.from({ length: Math.min(CONCURRENCY, texts.length) }, worker));
-  return results;
+export function embedQuery(text:string){
+ const key=createHash('sha256').update(text).digest('hex')
+ const hit=cache.get(key);if(hit)return hit
+ const job=tail.then(()=>encode(text))
+ tail=job.catch(()=>cache.delete(key))
+ if(cache.size>=256)cache.delete(cache.keys().next().value!)
+ cache.set(key,job)
+ return job
 }
+export function embedTexts(texts:string[]){return Promise.all(texts.map(embedQuery))}
 
-export async function embedQuery(text: string): Promise<number[]> {
-  return embedOne(text);
-}

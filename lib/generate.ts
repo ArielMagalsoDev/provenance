@@ -1,7 +1,7 @@
 // Answer generation with citations. System prompt instructs: answer only from the
 // supplied passages, cite passage IDs, and say so honestly if the passages don't cover
 // the question. Requests structured JSON; parses defensively.
-import { getAnthropic, HAIKU_MODEL, stripCodeFences } from "./anthropic";
+import { createTextMessage, OPENAI_MODEL, stripCodeFences } from "./anthropic";
 import type { RetrievedPassage, GenerationResult, ModelCallError } from "./types";
 
 const MAX_TOKENS_OUT = 700;
@@ -50,8 +50,8 @@ export async function generateAnswer(
   const validIds = new Set(passages.map((p) => p.id));
 
   try {
-    const response = await getAnthropic().messages.create({
-      model: HAIKU_MODEL,
+    const response = await createTextMessage({
+      model: OPENAI_MODEL,
       max_tokens: MAX_TOKENS_OUT,
       // Pinned low for reproducibility — the same policy question should get the same
       // answer, not a different phrasing (and different resulting claims) each time.
