@@ -5,8 +5,21 @@ type Table=typeof tables[number]
 function sql(){const url=process.env.DATABASE_URL;if(!url)throw Error('DATABASE_URL is missing');return neon(url)}
 function name(s:string){if(!/^[a-z_]+$/.test(s))throw Error('Invalid column');return '"'+s+'"'}
 const value=(v:unknown)=>v!=null&&typeof v==='object'?JSON.stringify(v):v??null
-type Result={data:any;count:number|null;error:null|{message:string}}
-const failed=(e:unknown):Result=>({data:null,count:null,error:{message:e instanceof Error?e.message:'Database request failed'}})
+// Do not pass driver messages, SQL, connection strings or parameters to callers.
+export class DatabaseFailure extends Error {
+  readonly unavailable: boolean
+  constructor(driver: unknown, readonly beforeModel = false) {
+    super('Database request failed')
+    this.name = 'DatabaseFailure'
+    const e = driver as {code?:string;sourceError?:unknown;name?:string}
+    this.unavailable = Boolean(
+      /^(08[A-Z0-9]{3}|53[A-Z0-9]{3}|57P0[123]|ECONNREFUSED|ECONNRESET|ETIMEDOUT|ENOTFOUND|EAI_AGAIN)$/.test(e?.code ?? '') ||
+      (e?.name === 'NeonDbError' && e.sourceError)
+    )
+  }
+}
+type Result={data:any;count:number|null;error:null|DatabaseFailure}
+const failed=(e:unknown,beforeModel=false):Result=>({data:null,count:null,error:new DatabaseFailure(e,beforeModel)})
 class Query implements PromiseLike<Result>{
  private args:unknown[]=[]
  private filters:string[]=[]
@@ -58,6 +71,6 @@ export function database(){return {from:(table:Table)=>new Query(table),async rp
  const args=calls[fn].map(k=>value(p[k]))
  const rows=await sql().query('select * from '+name(fn)+'('+args.map((_,i)=>'$'+(i+1)).join(',')+')',args)
  return {data:fn==='match_passages'?rows:rows[0]?.[fn]??null,error:null,count:rows.length}
- }catch(e){return failed(e)}
+ }catch(e){return failed(e,fn==='check_rate_limit'||fn==='get_cached_response')}
 }}}
 

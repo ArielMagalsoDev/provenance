@@ -1,6 +1,8 @@
 // Thin HTTP wrapper over lib/pipeline.ts. The actual rate-limit -> cache
 // -> spend-cap -> screen -> retrieve -> generate -> ground ordering lives there, shared
 // with /api/tickets (the Provenance ticket-shaped endpoint).
+import { DatabaseFailure } from "@/lib/database";
+import { opsCause } from "@/lib/agentops";
 import { NextResponse } from "next/server";
 import { runAskPipeline } from "@/lib/pipeline";
 import { getClientIp, hashIp } from "@/lib/limit";
@@ -31,7 +33,15 @@ export async function POST(req: Request) {
     return NextResponse.json(response);
   } catch (err) {
     // Never let a provider or DB error surface as a raw stack trace.
-    console.error("[/api/ask] unexpected error:", err);
+    console.error("[/api/ask]", opsCause(err));
+    if (err instanceof DatabaseFailure && err.unavailable) {
+      return NextResponse.json({ error: "temporarily_unavailable" }, {
+        // Never encourage replay after a budget mutation or billable work.
+        status: 503, headers: err.beforeModel
+          ? { "Retry-After": "30", "Cache-Control": "no-store" }
+          : { "Cache-Control": "no-store" },
+      });
+    }
     return NextResponse.json({ error: "internal_error" }, { status: 500 });
   }
 }
